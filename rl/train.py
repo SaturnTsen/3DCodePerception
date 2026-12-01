@@ -9,6 +9,7 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig
 
+from rl.reward import normalize_weights
 from verl.trainer.main_ppo import TaskRunnerV1, run_ppo
 from verl.trainer.ppo.utils import need_critic, need_reference_policy
 from verl.utils.config import validate_config
@@ -47,8 +48,11 @@ def main(config: DictConfig) -> None:
     if not config.trainer.use_v1:
         raise ValueError('This training entry requires trainer.use_v1=true')
 
+    reward_kwargs = config.reward.custom_reward_function.reward_kwargs
+    # Fail before the models load; rl/reward.py normalizes the weights again per call.
+    normalize_weights(reward_kwargs.metric_weights)
     # The reward service keeps the files of every request of this run under run_id.
-    config.reward.custom_reward_function.reward_kwargs.run_id = (
+    reward_kwargs.run_id = (
         f'{config.trainer.experiment_name}-{datetime.now():%Y%m%d-%H%M%S}')
 
     auto_set_device(config)

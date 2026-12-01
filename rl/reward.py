@@ -6,15 +6,15 @@ combines the raw metrics into one reward.
 Settings come from configs/train-3d_code_data_factory-grpo.yaml: reward.custom_reward_function.reward_kwargs.
 """
 import math
+from collections.abc import Mapping
 import re
 from typing import Any
 
 import httpx
 
-from reward.types import ChamferNormalization, MeasureResult, RunRequest, RunResponse, RunStatus
+from reward.types import METRIC_NAMES, ChamferNormalization, MeasuredMetric, MetricName, Metrics, RunRequest, RunResponse
 
 CODE_BLOCK = re.compile(r'```python\s*\n(.*?)```', re.DOTALL)
-COMPONENTS = ('chamfer', 'dinov3', 'uni3d', 'uni3d_image')
 
 
 def extract_code(response: str) -> str:
@@ -23,32 +23,69 @@ def extract_code(response: str) -> str:
     return blocks[0] if len(blocks) == 1 else response
 
 
+def normalize_weights(metric_weights: Mapping[str, float]) -> dict[MetricName, float]:
+    """Check reward_kwargs.metric_weights and scale the weights to sum to 1.
+
+    Every metric of METRIC_NAMES must be given, with a weight >= 0; the weights must
+    have a positive sum. A metric with weight 0 is neither computed nor logged.
+    """
+    if set(metric_weights) != set(METRIC_NAMES):
+        raise ValueError(f'metric_weights must give exactly {METRIC_NAMES}, got {sorted(metric_weights)}')
+    if any(weight < 0 for weight in metric_weights.values()):
+        raise ValueError(f'metric_weights must not be negative: {dict(metric_weights)}')
+    total = sum(metric_weights.values())
+    if total <= 0:
+        raise ValueError(f'metric_weights must have a positive sum: {dict(metric_weights)}')
+    return {name: metric_weights[name] / total for name in METRIC_NAMES}
+
+
+def measured(weights: dict[MetricName, float]) -> list[MeasuredMetric]:
+    """Metrics the reward service computes for these weights."""
+    return [name for name in METRIC_NAMES if name != 'executability' and weights[name] > 0]
+
+
 def combine_scores(
-    run_status: RunStatus,
-    metrics: MeasureResult | None,
+    metrics: Metrics,
     *,
     chamfer_normalization: ChamferNormalization,
     chamfer_temperature: float,
-    weights: dict[str, float],
+    weights: dict[MetricName, float],
 ) -> dict[str, float]:
     """Turn one execution result into the reward and its logged parts.
 
-    Components: chamfer = exp(-d / temperature), dinov3 = best-assignment view
-    similarity, uni3d = point cloud vs target point cloud, uni3d_image = point cloud vs
-    reference image. score is their weighted sum, and 0 when the code did not run.
-    chamfer_distance is -1 when the code did not run.
+    weights come from normalize_weights. Components: executability = 1 or 0, chamfer =
+    exp(-d / temperature), dinov3 = best-assignment view similarity, uni3d = point
+    cloud vs target point cloud, uni3d_image = point cloud vs reference image. Only
+    components with a positive weight are returned; score is their weighted sum. When
+    the code is not executable, every component is 0, and chamfer_distance (returned
+    with chamfer) is -1.
     """
-    if run_status != 'ok' or metrics is None:
-        return {'score': 0.0, 'success': 0.0, 'chamfer_distance': -1.0} | dict.fromkeys(COMPONENTS, 0.0)
-    distance = metrics.chamfer[chamfer_normalization]
-    components = {
-        'chamfer': math.exp(-distance / chamfer_temperature),
-        'dinov3': metrics.dinov3.best_assignment,
-        'uni3d': metrics.uni3d.cos_3d_3d,
-        'uni3d_image': metrics.uni3d.cos_image_3d,
-    }
-    score = sum(weights[name] * value for name, value in components.items())
-    return {'score': score, 'success': 1.0, 'chamfer_distance': distance} | components
+    names: list[MetricName] = [name for name in METRIC_NAMES if weights[name] > 0]
+    if metrics.executability == 0:
+        components = dict.fromkeys(names, 0.0)
+        distance = -1.0
+    else:
+        values: dict[MetricName, float | None] = {
+            'executability': 1.0,
+            'chamfer': None if metrics.chamfer is None else math.exp(
+                -metrics.chamfer[chamfer_normalization] / chamfer_temperature),
+            'dinov3': None if metrics.dinov3 is None else metrics.dinov3.best_assignment,
+            'uni3d': metrics.uni3d,
+            'uni3d_image': metrics.uni3d_image,
+        }
+        components = {name: required(values[name], name) for name in names}
+        distance = -1.0 if metrics.chamfer is None else metrics.chamfer[chamfer_normalization]
+    score = sum(weights[name] * components[name] for name in names)
+    logged: dict[str, float] = {'score': score, 'executability': float(metrics.executability)} | components
+    if 'chamfer' in names:
+        logged['chamfer_distance'] = distance
+    return logged
+
+
+def required(value: float | None, name: str) -> float:
+    if value is None:
+        raise ValueError(f'the reward service did not return the requested metric {name}')
+    return value
 
 
 async def compute_score(
@@ -62,28 +99,23 @@ async def compute_score(
     request_timeout: float,
     chamfer_normalization: ChamferNormalization,
     chamfer_temperature: float,
-    weight_chamfer: float,
-    weight_dinov3: float,
-    weight_uni3d: float,
-    weight_uni3d_image: float,
+    metric_weights: Mapping[str, float],
 ) -> dict[str, float]:
     """Score one response against the object named by ground_truth.
 
     ground_truth: object_id; the reward service holds its target features.
     run_id: names this training run; the service keeps the files of each request under it.
+    metric_weights: weight of each metric, see normalize_weights.
     HTTP errors are raised so that training stops instead of learning from false zeros.
     """
+    weights = normalize_weights(metric_weights)
     async with httpx.AsyncClient(timeout=request_timeout) as client:
         request = RunRequest(
-            run_id=run_id, object_id=ground_truth, response=solution_str, code=extract_code(solution_str))
+            run_id=run_id, object_id=ground_truth, response=solution_str,
+            code=extract_code(solution_str), metrics=measured(weights))
         response = await client.post(f'{service_url}/run', json=request.model_dump())
     response.raise_for_status()
     result = RunResponse.model_validate(response.json())
     return combine_scores(
-        result.run_status, result.metrics,
-        chamfer_normalization=chamfer_normalization, chamfer_temperature=chamfer_temperature,
-        weights={
-            'chamfer': weight_chamfer, 'dinov3': weight_dinov3,
-            'uni3d': weight_uni3d, 'uni3d_image': weight_uni3d_image,
-        },
-    )
+        result.metrics, chamfer_normalization=chamfer_normalization,
+        chamfer_temperature=chamfer_temperature, weights=weights)

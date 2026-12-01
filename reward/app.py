@@ -5,9 +5,12 @@ Run: pixi run reward-service --config configs/service-reward.yaml
 At start, the DINOv3 and Uni3D encoders are loaded, and target feats missing from
 features_dir are computed with them (reward/target_feats.py).
 
-POST /run    JSON {"run_id": "...", "object_id": "...", "response": "...", "code": "..."}
+POST /run    JSON {"run_id": "...", "object_id": "...", "response": "...", "code": "...",
+                   "metrics": metrics to compute, from chamfer, dinov3, uni3d, uni3d_image}
              -> {"run_status": "ok" | "execution_error" | "timeout" | "invalid_geometry",
-                 "metrics": raw metric values, or null,
+                 "metrics": {"executability": 1 if run_status is ok else 0, and the raw
+                             value of each requested metric, null when not requested
+                             or not executable},
                  "seconds": {"queue": ..., "blender": ..., "score": ...},
                  "log": tail of the Blender log, empty when run_status is ok}
              The files of the request stay in runs_dir/<run_id>/<time>_<object_id>_<random>/:
@@ -16,11 +19,12 @@ POST /run    JSON {"run_id": "...", "object_id": "...", "response": "...", "code
 GET /health  {"status": "ok"}
 
 One request runs one Blender process (reward/script_runner.py) that executes the code,
-exports the mesh, and renders four views; reward/measure.py then compares them
-with the target feats in this process.
+exports and checks the mesh, and renders four views; reward/measure.py then
+computes the requested metrics against the target feats in this process. The four
+views are rendered even when dinov3 is not requested, and kept for inspection.
 An unknown object_id is answered with HTTP 404. Failures of the generated code are
-reported in run_status; failures of this service are HTTP errors, so the caller can stop.
-A rendering failure of a non-empty mesh is answered with HTTP 500 and, the first time
+reported in run_status; failures of this service, including any error while measuring,
+are HTTP errors, so the caller can stop. A rendering failure of a valid mesh is answered with HTTP 500 and, the first time
 in this process, a Bark push at the configured level (critical).
 """
 import argparse
@@ -43,7 +47,7 @@ from reward.encoders.uni3d import Uni3DEncoder
 from reward.measure import measure
 from reward.script_runner import RenderError, log_tail, mesh_path, render_paths, run_script
 from reward.target_feats import prepare_target_feats
-from reward.types import RunRequest, RunResponse
+from reward.types import Metrics, RunRequest, RunResponse
 
 logger = logging.getLogger(__name__)
 
@@ -90,16 +94,13 @@ def create_app(config: RewardServiceConfig, dinov3: Dinov3Encoder, uni3d: Uni3DE
             # Step 1: run the code in Blender, export the mesh, and render the views.
             run_status = await run_script(request.code, directory, config)
             executed = time.monotonic()
-            metrics = None
             if run_status == 'ok':
-                # Step 2: measure the rendered views against the target feats.
-                try:
-                    metrics = await run_in_threadpool(
-                        measure, dinov3, uni3d, config, mesh_path(directory),
-                        render_paths(directory, len(config.views)), features)
-                except ValueError:
-                    # The mesh has faces but no finite surface area to sample.
-                    run_status = 'invalid_geometry'
+                # Step 2: compute the requested metrics against the target feats.
+                metrics = await run_in_threadpool(
+                    measure, dinov3, uni3d, config, mesh_path(directory),
+                    render_paths(directory, len(config.views)), features, request.metrics)
+            else:
+                metrics = Metrics(executability=0, chamfer=None, dinov3=None, uni3d=None, uni3d_image=None)
             log = '' if run_status == 'ok' else log_tail(directory)
         response = RunResponse(
             run_status=run_status, metrics=metrics, log=log,

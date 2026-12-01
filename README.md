@@ -51,16 +51,17 @@ Hydra 负责加载和组合 YAML 配置。项目入口检查数据路径、调�
 
 ## 奖励
 
-`rl/reward.py` 是 verl 的自定义奖励函数，以异步方式运行，verl 会同时为一批回答发出请求。模型应输出一个标记为 `python` 的 Markdown 代码块；回答中恰好有一个这样的代码块时取其内容，否则把整个回答当作脚本。奖励函数把原始回答、提取出的脚本、对象编号和本次训练的 `run_id` 发给奖励服务，再把返回的原始数值合成为四个分量，每个分量都由 `reward_kwargs` 中的必填参数控制。`run_id` 在 YAML 中写作 `???`，由 `rl/train.py` 在启动时填为 `<trainer.experiment_name>-<启动时间>`，例如 `single_response_grpo-20261122-065834`，用来区分不同的训练：
+`rl/reward.py` 是 verl 的自定义奖励函数，以异步方式运行，verl 会同时为一批回答发出请求。模型应输出一个标记为 `python` 的 Markdown 代码块；回答中恰好有一个这样的代码块时取其内容，否则把整个回答当作脚本。奖励函数把原始回答、提取出的脚本、对象编号、本次训练的 `run_id` 和需要计算的指标发给奖励服务，再把返回的数值转换成分量并加权求和，相关参数都是 `reward_kwargs` 中的必填项。`run_id` 在 YAML 中写作 `???`，由 `rl/train.py` 在启动时填为 `<trainer.experiment_name>-<启动时间>`，例如 `single_response_grpo-20261122-065834`，用来区分不同的训练：
 
 | 分量 | 计算方式 |
 |---|---|
+| `executability` | 代码可执行（`run_status` 为 `ok`）时为 1，否则为 0 |
 | `chamfer` | exp(−d/τ)。d 是 `chamfer_normalization` 归一化方式下的 Chamfer 距离，τ 是 `chamfer_temperature` |
 | `dinov3` | 四个渲染视角与四张参考图在最优一一匹配下的平均余弦相似度 |
 | `uni3d` | 生成点云与目标点云的 Uni3D 余弦相似度 |
 | `uni3d_image` | 生成点云的 Uni3D 向量与参考图 `image_0` 的 CLIP 向量的余弦相似度。Uni3D 的点云编码器训练时对齐到这个 CLIP 的向量空间，所以两者可以直接比较 |
 
-总奖励是四个分量按 `weight_chamfer`、`weight_dinov3`、`weight_uni3d`、`weight_uni3d_image` 加权求和。执行出错、超时或几何无效时，总奖励和各分量都为 0，`chamfer_distance` 为 −1。返回结果中的 `success`、`chamfer_distance` 和各分量会由 verl 一起记录。奖励服务返回 HTTP 错误时，奖励函数直接报错，训练停止。
+各分量的权重写在 `metric_weights` 中，五个分量都必须写出，权重不能为负，总和必须大于 0；总和不等于 1 时按总和归一化。`rl/train.py` 启动时会先检查一次，配置有错时在加载模型之前就报错。权重为 0 的分量不参与计分，奖励服务也不计算它，日志中不记录。总奖励是权重大于 0 的分量的加权和。执行出错、超时或几何无效时，总奖励和各分量都为 0，`chamfer_distance` 为 −1。返回结果中的 `score`、`executability`、权重大于 0 的分量，以及 `chamfer` 权重大于 0 时的 `chamfer_distance` 会由 verl 一起记录。奖励服务返回 HTTP 错误时，奖励函数直接报错，训练停止。
 
 Chamfer 距离的定义：在生成几何和目标几何的表面按面积撒点，两份点云都在 Blender 世界坐标系中，Z 轴向上。比较前分别减去各自的质心，再除以一个半径：`rms_radius` 用所有点到质心距离的均方根，`max_radius` 用离质心最远的点的距离。然后把生成点云绕 Z 轴旋转 0°、90°、180° 和 270°，对每个角度计算两个方向平均最近邻距离的平均值，取四个角度中的最小值。因此，位置、整体尺度和 90° 整数倍的水平朝向差异不影响这一项；上下颠倒、侧放、比例错误以及缺失或多余的部件会让距离变大。
 
@@ -77,7 +78,7 @@ pixi run reward-service --config configs/service-reward.yaml
 | 文件 | 作用 |
 |---|---|
 | `reward/app.py` | 服务入口：启动时加载编码器、准备目标特征，然后处理 `POST /run` |
-| `reward/types.py` | 服务和 `rl/reward.py` 共用的数据结构，例如测量结果 `MeasureResult`；只依赖 Pydantic |
+| `reward/types.py` | 服务和 `rl/reward.py` 共用的数据结构，例如指标结果 `Metrics`；只依赖 Pydantic |
 | `reward/script_runner.py` | 启动 Blender 子进程运行生成的代码，并对结果分类 |
 | `reward/measure.py` | 撒点、编码，并把一次运行的网格和渲染图与目标特征比较，返回各指标的原始数值 |
 | `reward/target_feats.py` | 启动时为缺少目标特征的对象撒点、编码，写出目标特征 |
@@ -94,7 +95,7 @@ pixi run reward-service --config configs/service-reward.yaml
 
 服务启动时先加载 DINOv3 和 Uni3D 编码器，常驻 `device` 指定的 GPU，约占 6 GB 显存。然后检查 `source_root` 下的每个对象目录在 `features_dir` 中是否有特征文件 `<对象编号>.npz`，缺少的由 `reward/target_feats.py` 当场计算：
 
-1. 用 Blender 运行 `reward/blender/import_glb.py` 导入对象目录中的 `<对象编号>.glb`，再用 `reward/blender/export_mesh.py` 导出世界坐标系下的三角网格。导出模型回答的网格用的也是同一个 `export_mesh.py`。单个对象的转换时间限制为 `glb_timeout`。
+1. 用 Blender 运行 `reward/blender/import_glb.py` 导入对象目录中的 `<对象编号>.glb`，再用 `reward/blender/export_mesh.py` 导出世界坐标系下的三角网格。导出模型回答的网格用的也是同一个 `export_mesh.py`。目标网格同样要通过它的几何检查（见“处理一个请求”），不通过时服务启动报错。单个对象的转换时间限制为 `glb_timeout`。
 2. 按 `views` 读取参考图。
 3. 写出四项特征：Chamfer 的表面采样点、各视角参考图的 DINOv3 向量、目标网格的 Uni3D 向量，以及第一张参考图的 CLIP 向量。
 
@@ -102,33 +103,34 @@ CLIP 图像编码器约 9.4 GB，只在有特征缺失时加载，算完立即�
 
 ### 处理一个请求
 
-`POST /run` 接收 JSON `{"run_id": ..., "object_id": ..., "response": ..., "code": ...}`，`response` 是模型的原始回答，`code` 是从中提取、实际执行的脚本。`run_id` 只能包含字母、数字、`.`、`_` 和 `-`，且不能以 `.` 开头，否则返回 422。每个请求的文件保存在 `runs_dir/<run_id>/<时间>_<对象编号>_<8 位随机串>/` 中，处理完不删除：原始回答 `response.txt`、执行的代码 `response.py`、导出的网格 `mesh.npz`、渲染图 `renders/`、Blender 日志 `blender.log`，以及与返回内容相同的 `result.json`。渲染失败返回 500 时目录同样保留，但没有 `result.json`；`object_id` 未知时在创建目录之前返回 404。`runs_dir` 在使用前转成绝对路径，因为 Blender 以请求目录为工作目录运行。服务日志在每个请求开始和结束时各打印一行，带上请求目录，结束时还带上 `run_status`。`work_dir` 只在启动时计算目标特征时存放临时文件。请求依次完成两件事：
+`POST /run` 接收 JSON `{"run_id": ..., "object_id": ..., "response": ..., "code": ..., "metrics": [...]}`，`response` 是模型的原始回答，`code` 是从中提取、实际执行的脚本，`metrics` 列出需要计算的指标，取值为 `chamfer`、`dinov3`、`uni3d`、`uni3d_image`。`run_id` 只能包含字母、数字、`.`、`_` 和 `-`，且不能以 `.` 开头，否则返回 422。每个请求的文件保存在 `runs_dir/<run_id>/<时间>_<对象编号>_<8 位随机串>/` 中，处理完不删除：原始回答 `response.txt`、执行的代码 `response.py`、导出的网格 `mesh.npz`、渲染图 `renders/`、Blender 日志 `blender.log`，以及与返回内容相同的 `result.json`。渲染失败返回 500 时目录同样保留，但没有 `result.json`；`object_id` 未知时在创建目录之前返回 404。`runs_dir` 在使用前转成绝对路径，因为 Blender 以请求目录为工作目录运行。服务日志在每个请求开始和结束时各打印一行，带上请求目录，结束时还带上 `run_status`。`work_dir` 只在启动时计算目标特征时存放临时文件。请求依次完成两件事：
 
-1. **运行**：启动一个 Blender 子进程（`reward/script_runner.py`），依次执行代码、用 `export_mesh.py` 导出网格、用 `reward/blender/render.py` 按 `views` 的方位角渲染。相机和灯光设置与 3DHarnessBench 相同。Blender 只使用 `render.gpus` 指定的 GPU（通过 `CUDA_VISIBLE_DEVICES`），应与编码器使用的 `device` 错开。同时运行的 Blender 进程数由 `max_parallel` 限制，超出的请求排队等待。
-2. **测量**：在服务进程内调用 `reward/measure.py`，把网格和渲染图与 `features_dir/<object_id>.npz` 中的目标特征比较。每个编码器自带一把锁，并发请求依次使用 GPU。
+1. **运行**：启动一个 Blender 子进程（`reward/script_runner.py`），依次执行代码、用 `export_mesh.py` 导出并检查网格、用 `reward/blender/render.py` 按 `views` 的方位角渲染。`export_mesh.py` 把网格、曲线、曲面、文字和元球五类物体都转换成网格，每个物体都必须有顶点、有三角面、坐标是有限值且总面积大于 0；转换后为空的元球跳过，因为同组元球的几何都在基础物体上。场景中至少要有一个通过检查的物体。检查不通过时，`export_mesh.py` 把原因写进 Blender 日志，以退出码 3 退出，不写 `mesh.npz`，也不渲染。即使不需要 `dinov3`，也照常渲染，渲染图保留供检查。相机和灯光设置与 3DHarnessBench 相同。Blender 只使用 `render.gpus` 指定的 GPU（通过 `CUDA_VISIBLE_DEVICES`），应与编码器使用的 `device` 错开。同时运行的 Blender 进程数由 `max_parallel` 限制，超出的请求排队等待。
+2. **测量**：代码可执行时，在服务进程内调用 `reward/measure.py`，只计算请求中列出的指标，把网格和渲染图与 `features_dir/<object_id>.npz` 中的目标特征比较。测量中出现的任何错误都按服务错误返回 HTTP 500。每个编码器自带一把锁，并发请求依次使用 GPU。
 
 | 指标 | 返回的数值 | 实现依据 |
 |---|---|---|
 | `chamfer` | 两种归一化方式（`rms_radius` 和 `max_radius`）下的 Chamfer 距离 | 与"奖励"一节的定义相同 |
 | `dinov3` | 按视角编号逐一配对的平均余弦相似度，以及最优一一匹配下的平均余弦相似度 | 3DHarnessBench `image_similarity.py` |
-| `uni3d` | 生成点云与目标点云的 Uni3D 向量之间（`cos_3d_3d`），以及生成点云的 Uni3D 向量与第一张参考图的 CLIP 向量之间（`cos_image_3d`）的余弦相似度 | 3DHarnessBench `shape_uni3d.py` |
+| `uni3d` | 生成点云与目标点云的 Uni3D 向量之间的余弦相似度（3DHarnessBench 中的 `cos_3d_3d`） | 3DHarnessBench `shape_uni3d.py` |
+| `uni3d_image` | 生成点云的 Uni3D 向量与第一张参考图的 CLIP 向量之间的余弦相似度（3DHarnessBench 中的 `cos_image_3d`）；与 `uni3d` 共用一次点云编码 | 3DHarnessBench `shape_uni3d.py` |
 
 Uni3D 的点云网络改编自 Uni3D 官方仓库，见 `reward/encoders/point_encoder.py`。最远点采样改成了 PyTorch 实现，从第 0 个点开始，与官方的 CUDA 实现一致，结果是确定的。服务只返回原始数值，怎样合成训练奖励由 `rl/reward.py` 决定。
 
 ### 返回结果
 
-`script_timeout` 只限制生成脚本本身的运行时间，从 Blender 启动时开始计算，不包括排队时间。网格导出之后，渲染另有 `render_timeout` 的时间限制。返回的 `run_status` 表示生成代码的运行结果（不是 HTTP 状态码），有四种取值：
+`script_timeout` 只限制生成脚本本身的运行时间，从 Blender 启动时开始计算，不包括排队时间。网格导出之后，渲染另有 `render_timeout` 的时间限制。返回的 `metrics` 总是包含 `executability`：`run_status` 为 `ok` 时为 1，否则为 0。其余四个指标在代码不可执行或没有被请求时为 `null`。返回的 `run_status` 表示生成代码的运行结果（不是 HTTP 状态码），有四种取值：
 
 | 取值 | 含义 |
 |---|---|
-| `ok` | 运行和测量都成功，`metrics` 中是各指标的原始数值 |
+| `ok` | 运行和测量都成功，`metrics` 中是所请求指标的原始数值 |
 | `execution_error` | 脚本报错，或者在导出网格之前退出 |
 | `timeout` | 脚本或渲染超过了时间限制 |
-| `invalid_geometry` | 导出的网格没有三角面（例如场景是空的），或者三角面的总面积为 0、坐标不是有限值，无法在表面上撒点 |
+| `invalid_geometry` | `export_mesh.py` 的几何检查不通过（以退出码 3 退出），例如场景是空的、某个物体有顶点但没有面、总面积为 0 或坐标不是有限值 |
 
 其他情况都按 HTTP 错误返回：`object_id` 未知时返回 404；服务自身出错时返回 5xx。调用方遇到 HTTP 错误应当停止训练，而不是按 0 分处理。状态不是 `ok` 时，`log` 字段包含 Blender 日志的末尾部分。返回结果中的 `seconds` 记录排队、Blender 和测量各自的耗时。
 
-渲染失败单独处理：如果导出的网格有三角面，但 Blender 没有正常渲染出四个视角（例如显存不足、找不到 GPU、Blender 崩溃），说明模型已经生成了几何体，失败应归因于渲染环境，不能给模型 0 分。这时服务返回 HTTP 500，响应中附带 Blender 日志的末尾部分，同时把日志写入服务自己的输出；奖励函数遇到 500 会抛出异常，训练随之停止。服务进程第一次遇到渲染失败时，还会按配置项 `alert` 发送一条 Bark 推送（`level: critical`，即使手机静音也会响铃）。同一进程内之后的渲染失败只返回 500，不再重复推送；排查完成后重启服务即可恢复推送。渲染超时仍然按 `timeout` 计入模型的结果。
+渲染失败单独处理：如果网格通过了检查并已导出，但 Blender 没有正常渲染出四个视角（例如显存不足、找不到 GPU、Blender 崩溃），说明模型已经生成了几何体，失败应归因于渲染环境，不能给模型 0 分。这时服务返回 HTTP 500，响应中附带 Blender 日志的末尾部分，同时把日志写入服务自己的输出；奖励函数遇到 500 会抛出异常，训练随之停止。服务进程第一次遇到渲染失败时，还会按配置项 `alert` 发送一条 Bark 推送（`level: critical`，即使手机静音也会响铃）。同一进程内之后的渲染失败只返回 500，不再重复推送；排查完成后重启服务即可恢复推送。渲染超时仍然按 `timeout` 计入模型的结果。
 
 服务不隔离生成的代码：Blender 以运行服务的用户身份执行，能够访问该用户的文件和网络。本项目的服务运行在容器中，这一点是有意的取舍。
 

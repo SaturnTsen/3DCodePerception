@@ -18,7 +18,7 @@ data:
   train_batch_size: 4
   max_prompt_length: 4096
   # Also written into the prompts by rl/dataset.py.
-  max_response_length: 16384
+  max_response_length: 163840
   truncation: error
   filter_overlong_prompts: false
   image_key: images
@@ -93,10 +93,14 @@ reward:
       # Placeholders until the component distributions of the initial model are measured
       # (docs/TODOs.md). Replace before real training.
       chamfer_temperature: 1.0
-      weight_chamfer: 0.25
-      weight_dinov3: 0.25
-      weight_uni3d: 0.25
-      weight_uni3d_image: 0.25
+      # Weight of each metric; all five are required, and they are normalized to sum to 1.
+      # A metric with weight 0 is not computed by the service (executability is always returned).
+      metric_weights:
+        executability: 0.0
+        chamfer: 0.25
+        dinov3: 0.25
+        uni3d: 0.40
+        uni3d_image: 0.10
 trainer:
   use_v1: true
   v1:

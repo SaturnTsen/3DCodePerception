@@ -7,7 +7,6 @@ import asyncio
 import os
 from pathlib import Path
 import signal
-import numpy as np
 
 import reward.blender
 from reward.config import RewardServiceConfig
@@ -16,6 +15,8 @@ from reward.types import RunStatus
 BLENDER_SCRIPTS = Path(reward.blender.__file__).parent
 CLEAR_SCENE = 'import bpy; bpy.ops.object.select_all(action="SELECT"); bpy.ops.object.delete(use_global=False)'
 LOG_TAIL_CHARACTERS = 4000
+# Exit code of blender/export_mesh.py on invalid geometry.
+INVALID_GEOMETRY_EXIT_CODE = 3
 
 
 def mesh_path(directory: Path) -> Path:
@@ -31,17 +32,12 @@ def log_tail(directory: Path) -> str:
 
 
 class RenderError(Exception):
-    """A non-empty mesh was exported but the four views were not rendered.
+    """A valid mesh was exported but the four views were not rendered.
 
     The model produced geometry, so the failure is attributed to the renderer
     (out of GPU memory, missing device, crash) and must stop training instead
     of becoming a zero reward. The message is the tail of the Blender log.
     """
-
-
-def has_faces(directory: Path) -> bool:
-    with np.load(mesh_path(directory), allow_pickle=False) as mesh:
-        return len(mesh['faces']) > 0
 
 
 async def _kill(process: asyncio.subprocess.Process) -> None:
@@ -52,10 +48,10 @@ async def _kill(process: asyncio.subprocess.Process) -> None:
 async def run_script(code: str, directory: Path, config: RewardServiceConfig) -> RunStatus:
     """Run code in a fresh Blender process inside directory and classify the outcome.
 
-    execution_error: the script raised or exited before the mesh was exported.
     timeout: the script or the rendering exceeded its time limit.
-    invalid_geometry: the exported mesh has no faces.
-    Raises RenderError when a mesh with faces was exported but rendering failed.
+    invalid_geometry: blender/export_mesh.py rejected the geometry (see its docstring).
+    execution_error: the script raised or exited before the mesh was exported.
+    Raises RenderError when the mesh was exported but rendering failed.
     """
     script = directory / 'response.py'
     script.write_text(code)
@@ -86,10 +82,10 @@ async def run_script(code: str, directory: Path, config: RewardServiceConfig) ->
             except TimeoutError:
                 await _kill(process)
                 return 'timeout'
+    if process.returncode == INVALID_GEOMETRY_EXIT_CODE:
+        return 'invalid_geometry'
     if not mesh_path(directory).exists():
         return 'execution_error'
-    if not has_faces(directory):
-        return 'invalid_geometry'
     rendered = all(path.exists() for path in render_paths(directory, len(config.views)))
     if process.returncode != 0 or not rendered:
         raise RenderError(log_tail(directory))
