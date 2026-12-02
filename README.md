@@ -47,11 +47,17 @@ pixi run train-rl
 
 可以在命令行覆盖配置，例如 `pixi run train-rl trainer.total_epochs=2`。通过 `--config-name` 可以选择其他实验配置，通过 `--cfg job` 可以查看组合后的配置而不启动训练。
 
+训练开始前先在验证集上验证一次（`trainer.val_before_train: true`），之后每 `trainer.test_freq` 步验证一次。验证的采样参数写在 `actor_rollout_ref.rollout.val_kwargs` 中：每个对象生成一个回答，使用贪心解码（`do_sample: false`），结果是确定的。验证调用与训练相同的奖励函数，返回值中除总奖励外的各项，例如执行成功率 `executability`，记录为 `val-aux/<data_source>/<键名>/mean@1`；总奖励记录为 `val-core/<data_source>/reward/mean@1`。
+
 Hydra 负责加载和组合 YAML 配置。项目入口检查数据路径、调用 verl 的配置校验，再通过 verl 的 `run_ppo` 启动官方训练任务。数据路径为空或文件不存在时，程序直接报错。训练配置继承 verl 官方的 `ppo_trainer` 配置，并在项目 YAML 中覆盖实验参数。模型输入的对话格式使用模型自带的聊天模板。
 
 ## 奖励
 
-`rl/reward.py` 是 verl 的自定义奖励函数，以异步方式运行，verl 会同时为一批回答发出请求。模型应输出一个标记为 `python` 的 Markdown 代码块；回答中恰好有一个这样的代码块时取其内容，否则把整个回答当作脚本。奖励函数把原始回答、提取出的脚本、对象编号、本次训练的 `run_id` 和需要计算的指标发给奖励服务，再把返回的数值转换成分量并加权求和，相关参数都是 `reward_kwargs` 中的必填项。`run_id` 在 YAML 中写作 `???`，由 `rl/train.py` 在启动时填为 `<trainer.experiment_name>-<启动时间>`，例如 `single_response_grpo-20261122-065834`，用来区分不同的训练：
+`rl/reward.py` 是 verl 的自定义奖励函数，以异步方式运行，verl 会同时为一批回答发出请求。模型应输出一个标记为 `python` 的 Markdown 代码块；回答中恰好有一个这样的代码块时取其内容，否则把整个回答当作脚本。`reward_kwargs.thinking` 引用 `data.apply_chat_template_kwargs.enable_thinking`：开启 thinking 时，回答由推理内容、`</think>` 和正式答案组成，只在 `</think>` 之后的正式答案中按上述规则取脚本，推理中的代码片段不会被执行；回答中没有 `</think>` 说明推理未结束就被截断，直接判为不可执行（`executability` 为 0），不向奖励服务发请求。奖励函数把原始回答、提取出的脚本、对象编号、本次训练的 `run_id` 和需要计算的指标发给奖励服务，再把返回的数值转换成分量并加权求和，相关参数都是 `reward_kwargs` 中的必填项。`run_id` 在 YAML 中写作 `???`，由 `rl/train.py` 在启动时填为 `<trainer.experiment_name>-<启动时间>`，例如 `single_response_grpo-20261122-065834`，用来区分不同的训练。
+
+请求还带上 `split` 和 `round`，奖励服务据此把文件分开存放（见“处理一个请求”）。`split` 取自数据准备写入的 `extra_info.split`，`train` 表示训练样本，`val` 表示验证样本。`round` 由当前的全局步数算出：训练样本取 epoch，从 0 开始，等于 `(全局步数 − 1) // steps_per_epoch`，与 verl 的计算方式相同；验证样本取这次验证发生时的全局步数，训练开始前的那次验证为 0。verl 默认的奖励管理器只把 `extra_info` 交给奖励函数，不传全局步数，所以训练配置通过 `reward.reward_manager`（`source: importlib`）改用 `rl/reward_manager.py` 中的 `StepRewardManager`：它先把每条样本的 `global_steps` 写进 `extra_info`，其余行为与 verl 默认的 `NaiveRewardManager` 相同。`reward_kwargs.steps_per_epoch` 在 YAML 中写作 `???`，由 `rl/train.py` 在启动时按“训练集条数 // `data.train_batch_size`”填写。从检查点续训时会生成新的 `run_id`，epoch 和步数接着之前的编号。
+
+各分量如下：
 
 | 分量 | 计算方式 |
 |---|---|
@@ -103,7 +109,7 @@ CLIP 图像编码器约 9.4 GB，只在有特征缺失时加载，算完立即�
 
 ### 处理一个请求
 
-`POST /run` 接收 JSON `{"run_id": ..., "object_id": ..., "response": ..., "code": ..., "metrics": [...]}`，`response` 是模型的原始回答，`code` 是从中提取、实际执行的脚本，`metrics` 列出需要计算的指标，取值为 `chamfer`、`dinov3`、`uni3d`、`uni3d_image`。`run_id` 只能包含字母、数字、`.`、`_` 和 `-`，且不能以 `.` 开头，否则返回 422。每个请求的文件保存在 `runs_dir/<run_id>/<时间>_<对象编号>_<8 位随机串>/` 中，处理完不删除：原始回答 `response.txt`、执行的代码 `response.py`、导出的网格 `mesh.npz`、渲染图 `renders/`、Blender 日志 `blender.log`，以及与返回内容相同的 `result.json`。渲染失败返回 500 时目录同样保留，但没有 `result.json`；`object_id` 未知时在创建目录之前返回 404。`runs_dir` 在使用前转成绝对路径，因为 Blender 以请求目录为工作目录运行。服务日志在每个请求开始和结束时各打印一行，带上请求目录，结束时还带上 `run_status`。`work_dir` 只在启动时计算目标特征时存放临时文件。请求依次完成两件事：
+`POST /run` 接收 JSON `{"run_id": ..., "split": ..., "round": ..., "object_id": ..., "response": ..., "code": ..., "metrics": [...]}`，`split` 为 `train` 或 `val`，`round` 是非负整数（训练时为 epoch，验证时为全局步数），`response` 是模型的原始回答，`code` 是从中提取、实际执行的脚本，`metrics` 列出需要计算的指标，取值为 `chamfer`、`dinov3`、`uni3d`、`uni3d_image`。`run_id` 只能包含字母、数字、`.`、`_` 和 `-`，且不能以 `.` 开头，否则返回 422。训练请求的文件保存在 `runs_dir/<run_id>/train/epoch_<三位 epoch>/<时间>_<对象编号>_<8 位随机串>/` 中，验证请求保存在 `runs_dir/<run_id>/val/step_<四位全局步数>/<时间>_<对象编号>_<8 位随机串>/` 中，例如 `train/epoch_000/` 和 `val/step_0010/`，处理完不删除：原始回答 `response.txt`、执行的代码 `response.py`、导出的网格 `mesh.npz`、渲染图 `renders/`、Blender 日志 `blender.log`，以及与返回内容相同的 `result.json`。渲染失败返回 500 时目录同样保留，但没有 `result.json`；`object_id` 未知时在创建目录之前返回 404。`runs_dir` 在使用前转成绝对路径，因为 Blender 以请求目录为工作目录运行。服务日志在每个请求开始和结束时各打印一行，带上请求目录，结束时还带上 `run_status`。`work_dir` 只在启动时计算目标特征时存放临时文件。请求依次完成两件事：
 
 1. **运行**：启动一个 Blender 子进程（`reward/script_runner.py`），依次执行代码、用 `export_mesh.py` 导出并检查网格、用 `reward/blender/render.py` 按 `views` 的方位角渲染。`export_mesh.py` 把网格、曲线、曲面、文字和元球五类物体都转换成网格，每个物体都必须有顶点、有三角面、坐标是有限值且总面积大于 0；转换后为空的元球跳过，因为同组元球的几何都在基础物体上。场景中至少要有一个通过检查的物体。检查不通过时，`export_mesh.py` 把原因写进 Blender 日志，以退出码 3 退出，不写 `mesh.npz`，也不渲染。即使不需要 `dinov3`，也照常渲染，渲染图保留供检查。相机和灯光设置与 3DHarnessBench 相同。Blender 只使用 `render.gpus` 指定的 GPU（通过 `CUDA_VISIBLE_DEVICES`），应与编码器使用的 `device` 错开。同时运行的 Blender 进程数由 `max_parallel` 限制，超出的请求排队等待。
 2. **测量**：代码可执行时，在服务进程内调用 `reward/measure.py`，只计算请求中列出的指标，把网格和渲染图与 `features_dir/<object_id>.npz` 中的目标特征比较。测量中出现的任何错误都按服务错误返回 HTTP 500。每个编码器自带一把锁，并发请求依次使用 GPU。
@@ -142,13 +148,13 @@ Uni3D 的点云网络改编自 Uni3D 官方仓库，见 `reward/encoders/point_e
 pixi run typecheck
 ```
 
-以下命令分别运行奖励服务、数据准备调度、数据集转换和奖励合成的测试：
+以下命令分别运行奖励服务、数据准备调度、数据集转换，以及奖励函数和奖励管理器的测试：
 
 ```bash
 pixi run python -m unittest discover -s tests -p "test_reward_*.py"
 pixi run python -m unittest discover -s tests -p test_data_prep.py
 pixi run python -m unittest discover -s tests -p test_data_factory.py
-pixi run python -m unittest discover -s tests -p test_rl_reward.py
+pixi run python -m unittest discover -s tests -p "test_rl_reward*.py"
 ```
 
 奖励服务的测试在 `cuda:1` 上加载真实的 DINOv3、Uni3D 和 CLIP 编码器，并启动真实的 Blender 转换目标、运行代码和渲染，需要 GPU。测试只检查数值范围和结果分类，不与 3DHarnessBench 逐项对比数值，也不验证完整的分布式训练和真实模型的训练效果。
