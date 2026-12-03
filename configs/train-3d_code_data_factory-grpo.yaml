@@ -122,7 +122,7 @@ trainer:
   logger: [console, wandb]
   nnodes: 1
   n_gpus_per_node: 4
-  total_epochs: 1
+  total_epochs: 5
   save_freq: 20
   test_freq: 20
   # Validate the initial model once before the first training step.

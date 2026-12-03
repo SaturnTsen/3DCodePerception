@@ -5,7 +5,7 @@ image_paths:
   - color_renders/Image_015.png
   - color_renders/Image_025.png 
   - color_renders/Image_035.png
-val_fraction: 0.1
+val_fraction: 0.002
 seed: 42
 outputs:
   train: data/3DCodeData_train.parquet
