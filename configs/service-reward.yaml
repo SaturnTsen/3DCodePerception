@@ -15,7 +15,7 @@ work_dir: temp/reward
 # Each request keeps its code, mesh, renders, Blender log, and result.json in
 # runs_dir/<run_id>/<time>_<object_id>_<random>/.
 runs_dir: outputs/reward_runs
-blender: /home/ubuntu/.local/bin/blender
+blender:  ./metric_models/blender-5.1.2-linux-x64/blender
 blender_threads: 4
 max_parallel: 6
 script_timeout: 60
@@ -42,7 +42,7 @@ chamfer:
 dinov3:
   model: facebook/dinov3-vitl16-pretrain-lvd1689m
 uni3d:
-  checkpoint: /home/ubuntu/.cache/huggingface/hub/models--BAAI--Uni3D/snapshots/3d8233b76aa350d72f6213ecd2123c2026b42355/modelzoo/uni3d-g/model.pt
+  checkpoint: ./metric_models/uni3d/uni3d-g/model.pt
   backbone: eva_giant_patch14_560
   backbone_dim: 1408
   embed_dim: 1024
@@ -52,4 +52,4 @@ uni3d:
   points: 8192
   seed: 0
   clip_model: EVA02-E-14-plus
-  clip_pretrained: laion2b_s9b_b144k
+  clip_pretrained: ./metric_models/clip_model/open_clip_pytorch_model.bin

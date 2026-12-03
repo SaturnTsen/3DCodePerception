@@ -14,12 +14,32 @@ import httpx
 
 from reward.types import (
     METRIC_NAMES, ChamferNormalization, MeasuredMetric, MetricName, Metrics, RunRequest, RunResponse, Split)
+from reward.types import (
+    METRIC_NAMES, ChamferNormalization, MeasuredMetric, MetricName, Metrics, RunRequest, RunResponse, Split)
 
 CODE_BLOCK = re.compile(r'```python\s*\n(.*?)```', re.DOTALL)
 THINK_END = '</think>'
 NOT_EXECUTABLE = Metrics(executability=0, chamfer=None, dinov3=None, uni3d=None, uni3d_image=None)
+THINK_END = '</think>'
+NOT_EXECUTABLE = Metrics(executability=0, chamfer=None, dinov3=None, uni3d=None, uni3d_image=None)
 
 
+def extract_code(response: str, thinking: bool) -> str | None:
+    """The script to execute from a response, or None when the response has no answer.
+
+    With thinking, the response is the reasoning, </think>, and the answer; code in the
+    reasoning is ignored, and a response without </think> was cut off while reasoning,
+    so it has no answer. Without thinking, the whole response is the answer. The script
+    is the single ```python block of the answer, or the whole answer otherwise.
+    """
+    if thinking:
+        reasoning, end, answer = response.partition(THINK_END)
+        if not end:
+            return None
+    else:
+        answer = response
+    blocks = CODE_BLOCK.findall(answer)
+    return blocks[0] if len(blocks) == 1 else answer
 def extract_code(response: str, thinking: bool) -> str | None:
     """The script to execute from a response, or None when the response has no answer.
 
@@ -112,6 +132,15 @@ def request_round(split: Split, global_steps: int, steps_per_epoch: int) -> int:
     return (global_steps - 1) // steps_per_epoch if split == 'train' else global_steps
 
 
+def request_round(split: Split, global_steps: int, steps_per_epoch: int) -> int:
+    """The directory round of a request: the epoch for training, the global step for validation.
+
+    Training steps count from 1, so step s belongs to epoch (s - 1) // steps_per_epoch, as in
+    verl's trainer. Validation runs at step 0 before training and after every test_freq steps.
+    """
+    return (global_steps - 1) // steps_per_epoch if split == 'train' else global_steps
+
+
 async def compute_score(
     data_source: str,
     solution_str: str,
@@ -120,11 +149,13 @@ async def compute_score(
     *,
     run_id: str,
     steps_per_epoch: int,
+    steps_per_epoch: int,
     service_url: str,
     request_timeout: float,
     chamfer_normalization: ChamferNormalization,
     chamfer_temperature: float,
     metric_weights: Mapping[str, float],
+    thinking: bool,
     thinking: bool,
 ) -> dict[str, float]:
     """Score one response against the object named by ground_truth.
@@ -135,6 +166,8 @@ async def compute_score(
     in train/epoch_<epoch>/ or val/step_<global step>/ (see request_round).
     steps_per_epoch: training steps per epoch, as verl counts them; set by rl/train.py.
     metric_weights: weight of each metric, see normalize_weights.
+    thinking: whether the prompts enable thinking (data.apply_chat_template_kwargs.enable_thinking);
+    a response cut off while reasoning scores as not executable without a request.
     thinking: whether the prompts enable thinking (data.apply_chat_template_kwargs.enable_thinking);
     a response cut off while reasoning scores as not executable without a request.
     HTTP errors are raised so that training stops instead of learning from false zeros.
@@ -155,5 +188,6 @@ async def compute_score(
         response.raise_for_status()
         metrics = RunResponse.model_validate(response.json()).metrics
     return combine_scores(
+        metrics, chamfer_normalization=chamfer_normalization,
         metrics, chamfer_normalization=chamfer_normalization,
         chamfer_temperature=chamfer_temperature, weights=weights)
