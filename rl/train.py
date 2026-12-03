@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import hydra
+import pyarrow.parquet as pq
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig
 
@@ -54,6 +55,13 @@ def main(config: DictConfig) -> None:
     # The reward service keeps the files of every request of this run under run_id.
     reward_kwargs.run_id = (
         f'{config.trainer.experiment_name}-{datetime.now():%Y%m%d-%H%M%S}')
+    # Same count as verl's trainer; rl/reward.py files training requests by epoch with it.
+    train_files = config.data.train_files
+    train_rows = sum(
+        pq.ParquetFile(path).metadata.num_rows for path in ([train_files] if isinstance(train_files, str) else train_files))
+    reward_kwargs.steps_per_epoch = train_rows // config.data.train_batch_size
+    if reward_kwargs.steps_per_epoch == 0:
+        raise ValueError(f'{train_rows} training rows are fewer than data.train_batch_size')
 
     auto_set_device(config)
     validate_config(

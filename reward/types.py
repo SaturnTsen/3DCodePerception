@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 # reward/blender/export_mesh.py rejected the geometry.
 RunStatus = Literal['ok', 'execution_error', 'timeout', 'invalid_geometry']
 ChamferNormalization = Literal['rms_radius', 'max_radius']
+# Dataset split of the prompt a response answers.
+Split = Literal['train', 'val']
 # Metrics the service computes on request; executability is always returned.
 MeasuredMetric = Literal['chamfer', 'dinov3', 'uni3d', 'uni3d_image']
 MetricName = Literal['executability', 'chamfer', 'dinov3', 'uni3d', 'uni3d_image']
@@ -48,10 +50,14 @@ class RunRequest(BaseModel):
     run_id names the training run; the service keeps the files of each request under
     runs_dir/<run_id>/, so it must be a plain directory name. response is the raw model
     output, kept for inspection; code is the script extracted from it and executed.
-    metrics names the metrics to compute when the code runs.
+    metrics names the metrics to compute when the code runs. split and round choose the
+    subdirectory: train/epoch_<round>/ for training, where round is the epoch counted from 0,
+    and val/step_<round>/ for validation, where round is the global step it ran at.
     """
 
     run_id: str = Field(pattern=r'^[A-Za-z0-9_-][A-Za-z0-9._-]*$')
+    split: Split
+    round: int = Field(ge=0)
     object_id: str
     response: str
     code: str

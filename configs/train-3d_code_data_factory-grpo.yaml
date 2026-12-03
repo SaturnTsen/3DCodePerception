@@ -16,7 +16,7 @@ data:
   train_files: data/3DCodeDataFactory_train.parquet
   val_files: data/3DCodeDataFactory_val.parquet
   train_batch_size: 4
-  max_prompt_length: 4096
+  max_prompt_length: 5120
   # Also written into the prompts by rl/dataset.py.
   max_response_length: 163840
   truncation: error
@@ -24,7 +24,8 @@ data:
   image_key: images
   return_raw_chat: true
   apply_chat_template_kwargs:
-    enable_thinking: false
+    enable_thinking: true
+    reasoning_effort: xhigh
   custom_cls:
     path: pkg://rl.dataset
     name: ResponseLimitDataset
@@ -66,29 +67,46 @@ actor_rollout_ref:
     temperature: 1.0
     top_p: 1.0
     top_k: -1
+    # Validation: one greedy response per object; executability etc. are logged as val-aux/<data_source>/<key>/mean@1.
+    val_kwargs:
+      n: 1
+      do_sample: false
+      temperature: 0
+      top_p: 1.0
+      top_k: -1
     tensor_model_parallel_size: 4
     # Weights take ~13.5 GiB per GPU at TP=4; only 16 of 64 layers keep a KV cache (16 KiB per token per GPU),
     # so 16 x 20480 tokens need ~5 GiB. 0.4 leaves ample KV space.
     gpu_memory_utilization: 0.4
     log_prob_micro_batch_size_per_gpu: 1
     # max_prompt_length + max_response_length.
-    max_model_len: 20480
-    max_num_batched_tokens: 20480
+    max_model_len: 204800
+    max_num_batched_tokens: 204800
     multi_turn:
       enable: false
     agent:
       default_agent_loop: single_turn_agent
 reward:
   num_workers: 1
+  # Passes each sample's global step to compute_score in extra_info.
+  reward_manager:
+    source: importlib
+    name: StepRewardManager
+    module:
+      path: pkg://rl.reward_manager
   custom_reward_function:
     path: rl/reward.py
     name: compute_score
     reward_kwargs:
       # Set by rl/train.py at start: <trainer.experiment_name>-<start time>.
       run_id: ???
+      # Set by rl/train.py at start: training rows // data.train_batch_size, as verl counts epochs.
+      steps_per_epoch: ???
       # Reward service on gbc1 (reward), reached through TCP port forwarding.
       service_url: http://127.0.0.1:8720
       request_timeout: 3600
+      # Same as data.apply_chat_template_kwargs.enable_thinking: code is taken from the answer after </think>.
+      thinking: ${data.apply_chat_template_kwargs.enable_thinking}
       chamfer_normalization: rms_radius
       # Placeholders until the component distributions of the initial model are measured
       # (docs/TODOs.md). Replace before real training.
@@ -106,16 +124,17 @@ trainer:
   v1:
     trainer_mode: sync  # 可选：sync / colocate_async / separate_async
   project_name: rl
-  experiment_name: single_response_grpo
+  experiment_name: 3d_code_data_factory_grpo_27b 
   logger: [console, wandb]
   nnodes: 1
   n_gpus_per_node: 4
   total_epochs: 1
   save_freq: 10
   test_freq: 10
-  val_before_train: false
+  # Validate the initial model once before the first training step.
+  val_before_train: true
   resume_mode: auto
-  default_local_dir: outputs/single_response_grpo
+  default_local_dir: outputs/3d_code_data_factory_grpo_27b 
 ray_kwargs:
   ray_init:
     runtime_env:

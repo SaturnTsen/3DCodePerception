@@ -5,7 +5,8 @@ Run: pixi run reward-service --config configs/service-reward.yaml
 At start, the DINOv3 and Uni3D encoders are loaded, and target feats missing from
 features_dir are computed with them (reward/target_feats.py).
 
-POST /run    JSON {"run_id": "...", "object_id": "...", "response": "...", "code": "...",
+POST /run    JSON {"run_id": "...", "split": "train" | "val", "round": epoch for train,
+                   global step for val, "object_id": "...", "response": "...", "code": "...",
                    "metrics": metrics to compute, from chamfer, dinov3, uni3d, uni3d_image}
              -> {"run_status": "ok" | "execution_error" | "timeout" | "invalid_geometry",
                  "metrics": {"executability": 1 if run_status is ok else 0, and the raw
@@ -13,7 +14,8 @@ POST /run    JSON {"run_id": "...", "object_id": "...", "response": "...", "code
                              or not executable},
                  "seconds": {"queue": ..., "blender": ..., "score": ...},
                  "log": tail of the Blender log, empty when run_status is ok}
-             The files of the request stay in runs_dir/<run_id>/<time>_<object_id>_<random>/:
+             The files of the request stay in runs_dir/<run_id>/train/epoch_<round>/ or
+             runs_dir/<run_id>/val/step_<round>/, in <time>_<object_id>_<random>/:
              response.txt (raw model output), response.py (the executed code), mesh.npz,
              renders/, blender.log, and result.json (the response).
 GET /health  {"status": "ok"}
@@ -84,7 +86,8 @@ def create_app(config: RewardServiceConfig, dinov3: Dinov3Encoder, uni3d: Uni3DE
             raise HTTPException(404, f'unknown object_id {request.object_id!r}')
         instance = f'{datetime.now():%Y%m%d-%H%M%S-%f}_{request.object_id}_{uuid4().hex[:8]}'
         # Absolute, because Blender runs with this directory as its working directory.
-        directory = config.runs_dir.resolve() / request.run_id / instance
+        round_dir = f'epoch_{request.round:03d}' if request.split == 'train' else f'step_{request.round:04d}'
+        directory = config.runs_dir.resolve() / request.run_id / request.split / round_dir / instance
         directory.mkdir(parents=True)
         (directory / 'response.txt').write_text(request.response)
         logger.info('run start %s', directory)
