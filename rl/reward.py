@@ -130,7 +130,7 @@ async def compute_score(
     """Score one response against the object named by ground_truth.
 
     ground_truth: object_id; the reward service holds its target features.
-    extra_info: split ('train' or 'val') from rl/prepare.py and global_steps from rl/reward_manager.py.
+    extra_info: split ('train' or 'val') from rl/prepare.py and trainer_step from rl/reward_manager.py.
     run_id: names this training run; the service keeps the files of each request under it,
     in train/epoch_<epoch>/ or val/step_<global step>/ (see request_round).
     steps_per_epoch: training steps per epoch, as verl counts them; set by rl/train.py.
@@ -146,10 +146,10 @@ async def compute_score(
     else:
         async with httpx.AsyncClient(timeout=request_timeout) as client:
             if extra_info is None:
-                raise ValueError('extra_info with split and global_steps is required')
+                raise ValueError('extra_info with split and trainer_step is required')
             split = extra_info['split']
             request = RunRequest(
-                run_id=run_id, split=split, round=request_round(split, extra_info['global_steps'], steps_per_epoch),
+                run_id=run_id, split=split, round=request_round(split, extra_info['trainer_step'], steps_per_epoch),
                 object_id=ground_truth, response=solution_str, code=code, metrics=measured(weights))
             response = await client.post(f'{service_url}/run', json=request.model_dump())
         response.raise_for_status()
