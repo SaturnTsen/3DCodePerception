@@ -88,12 +88,6 @@ actor_rollout_ref:
       default_agent_loop: single_turn_agent
 reward:
   num_workers: 1
-  # Passes each sample's global step to compute_score in extra_info.
-  reward_manager:
-    source: importlib
-    name: StepRewardManager
-    module:
-      path: pkg://rl.reward_manager
   custom_reward_function:
     path: rl/reward.py
     name: compute_score
@@ -114,27 +108,27 @@ reward:
       # Weight of each metric; all five are required, and they are normalized to sum to 1.
       # A metric with weight 0 is not computed by the service (executability is always returned).
       metric_weights:
-        executability: 0.0
-        chamfer: 0.25
-        dinov3: 0.25
-        uni3d: 0.40
-        uni3d_image: 0.10
+        executability: 1.0
+        chamfer: 0
+        dinov3: 0
+        uni3d: 0
+        uni3d_image: 0
 trainer:
   use_v1: true
   v1:
-    trainer_mode: sync  # 可选：sync / colocate_async / separate_async
+    trainer_mode: sync # 可选：sync / colocate_async / separate_async
   project_name: rl
-  experiment_name: 3d_code_data_factory_grpo_27b 
+  experiment_name: 3d_code_data_factory_grpo_27b
   logger: [console, wandb]
   nnodes: 1
   n_gpus_per_node: 4
   total_epochs: 1
-  save_freq: 10
-  test_freq: 10
+  save_freq: 20
+  test_freq: 20
   # Validate the initial model once before the first training step.
   val_before_train: true
   resume_mode: auto
-  default_local_dir: outputs/3d_code_data_factory_grpo_27b 
+  default_local_dir: outputs/3d_code_data_factory_grpo_27b
 ray_kwargs:
   ray_init:
     runtime_env:

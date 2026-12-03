@@ -88,12 +88,6 @@ actor_rollout_ref:
       default_agent_loop: single_turn_agent
 reward:
   num_workers: 1
-  # Passes each sample's global step to compute_score in extra_info.
-  reward_manager:
-    source: importlib
-    name: StepRewardManager
-    module:
-      path: pkg://rl.reward_manager
   custom_reward_function:
     path: rl/reward.py
     name: compute_score

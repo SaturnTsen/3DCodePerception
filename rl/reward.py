@@ -14,32 +14,12 @@ import httpx
 
 from reward.types import (
     METRIC_NAMES, ChamferNormalization, MeasuredMetric, MetricName, Metrics, RunRequest, RunResponse, Split)
-from reward.types import (
-    METRIC_NAMES, ChamferNormalization, MeasuredMetric, MetricName, Metrics, RunRequest, RunResponse, Split)
 
 CODE_BLOCK = re.compile(r'```python\s*\n(.*?)```', re.DOTALL)
 THINK_END = '</think>'
 NOT_EXECUTABLE = Metrics(executability=0, chamfer=None, dinov3=None, uni3d=None, uni3d_image=None)
-THINK_END = '</think>'
-NOT_EXECUTABLE = Metrics(executability=0, chamfer=None, dinov3=None, uni3d=None, uni3d_image=None)
 
 
-def extract_code(response: str, thinking: bool) -> str | None:
-    """The script to execute from a response, or None when the response has no answer.
-
-    With thinking, the response is the reasoning, </think>, and the answer; code in the
-    reasoning is ignored, and a response without </think> was cut off while reasoning,
-    so it has no answer. Without thinking, the whole response is the answer. The script
-    is the single ```python block of the answer, or the whole answer otherwise.
-    """
-    if thinking:
-        reasoning, end, answer = response.partition(THINK_END)
-        if not end:
-            return None
-    else:
-        answer = response
-    blocks = CODE_BLOCK.findall(answer)
-    return blocks[0] if len(blocks) == 1 else answer
 def extract_code(response: str, thinking: bool) -> str | None:
     """The script to execute from a response, or None when the response has no answer.
 
@@ -123,22 +103,16 @@ def required(value: float | None, name: str) -> float:
     return value
 
 
-def request_round(split: Split, global_steps: int, steps_per_epoch: int) -> int:
+def request_round(split: Split, weight_version: int, steps_per_epoch: int) -> int:
     """The directory round of a request: the epoch for training, the global step for validation.
 
-    Training steps count from 1, so step s belongs to epoch (s - 1) // steps_per_epoch, as in
-    verl's trainer. Validation runs at step 0 before training and after every test_freq steps.
+    weight_version is the global step whose weights generated the response, as the vLLM
+    server reports it (see compute_score). In verl's sync trainer, training step s generates
+    with the weights of step s - 1, so its epoch, (s - 1) // steps_per_epoch, is
+    weight_version // steps_per_epoch. Validation runs after the weights of its step are
+    loaded, so its step is weight_version: 0 before training, then every test_freq steps.
     """
-    return (global_steps - 1) // steps_per_epoch if split == 'train' else global_steps
-
-
-def request_round(split: Split, global_steps: int, steps_per_epoch: int) -> int:
-    """The directory round of a request: the epoch for training, the global step for validation.
-
-    Training steps count from 1, so step s belongs to epoch (s - 1) // steps_per_epoch, as in
-    verl's trainer. Validation runs at step 0 before training and after every test_freq steps.
-    """
-    return (global_steps - 1) // steps_per_epoch if split == 'train' else global_steps
+    return weight_version // steps_per_epoch if split == 'train' else weight_version
 
 
 async def compute_score(
@@ -149,25 +123,23 @@ async def compute_score(
     *,
     run_id: str,
     steps_per_epoch: int,
-    steps_per_epoch: int,
     service_url: str,
     request_timeout: float,
     chamfer_normalization: ChamferNormalization,
     chamfer_temperature: float,
     metric_weights: Mapping[str, float],
     thinking: bool,
-    thinking: bool,
 ) -> dict[str, float]:
     """Score one response against the object named by ground_truth.
 
     ground_truth: object_id; the reward service holds its target features.
-    extra_info: split ('train' or 'val') from rl/prepare.py and trainer_step from rl/reward_manager.py.
+    extra_info: split ('train' or 'val') from rl/prepare.py, and global_steps, the weight version
+    of the response: verl's NaiveRewardManager merges the rollout's extra_fields into extra_info,
+    and the vLLM server records there the global step of the weights it generated with.
     run_id: names this training run; the service keeps the files of each request under it,
     in train/epoch_<epoch>/ or val/step_<global step>/ (see request_round).
     steps_per_epoch: training steps per epoch, as verl counts them; set by rl/train.py.
     metric_weights: weight of each metric, see normalize_weights.
-    thinking: whether the prompts enable thinking (data.apply_chat_template_kwargs.enable_thinking);
-    a response cut off while reasoning scores as not executable without a request.
     thinking: whether the prompts enable thinking (data.apply_chat_template_kwargs.enable_thinking);
     a response cut off while reasoning scores as not executable without a request.
     HTTP errors are raised so that training stops instead of learning from false zeros.
@@ -179,15 +151,14 @@ async def compute_score(
     else:
         async with httpx.AsyncClient(timeout=request_timeout) as client:
             if extra_info is None:
-                raise ValueError('extra_info with split and trainer_step is required')
+                raise ValueError('extra_info with split and global_steps is required')
             split = extra_info['split']
             request = RunRequest(
-                run_id=run_id, split=split, round=request_round(split, extra_info['trainer_step'], steps_per_epoch),
+                run_id=run_id, split=split, round=request_round(split, extra_info['global_steps'], steps_per_epoch),
                 object_id=ground_truth, response=solution_str, code=code, metrics=measured(weights))
             response = await client.post(f'{service_url}/run', json=request.model_dump())
         response.raise_for_status()
         metrics = RunResponse.model_validate(response.json()).metrics
     return combine_scores(
-        metrics, chamfer_normalization=chamfer_normalization,
         metrics, chamfer_normalization=chamfer_normalization,
         chamfer_temperature=chamfer_temperature, weights=weights)
