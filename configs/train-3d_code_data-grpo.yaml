@@ -108,27 +108,28 @@ reward:
       # Weight of each metric; all five are required, and they are normalized to sum to 1.
       # A metric with weight 0 is not computed by the service (executability is always returned).
       metric_weights:
-        executability: 1.0
-        chamfer: 0
-        dinov3: 0
-        uni3d: 0
-        uni3d_image: 0
+        executability: 0
+        chamfer: 0.3
+        dinov3: 0.2
+        uni3d: 0.3
+        uni3d_image: 0.2
 trainer:
   use_v1: true
   v1:
     trainer_mode: sync # 可选：sync / colocate_async / separate_async
   project_name: rl
-  experiment_name: 3d_code_data_factory_grpo_27b
+  experiment_name: 3d_code_data_grpo_27b
   logger: [console, wandb]
   nnodes: 1
   n_gpus_per_node: 4
-  total_epochs: 5
-  save_freq: 20
-  test_freq: 20
+  total_epochs: 20
+  save_freq: 80
+  test_freq: 40
+  max_actor_ckpt_to_keep: 5
   # Validate the initial model once before the first training step.
   val_before_train: true
   resume_mode: auto
-  default_local_dir: outputs/3d_code_data_factory_grpo_27b
+  default_local_dir: outputs/3d_code_data_grpo_27b
 ray_kwargs:
   ray_init:
     runtime_env:

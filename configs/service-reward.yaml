@@ -1,23 +1,23 @@
 host: 127.0.0.1
 port: 8720
 # Raw dataset shared with data preparation: one directory per object_id with <object_id>.glb.
-source_root: data/raw/3DCodeDataFactory-Cleaned
+source_root: data/raw/3DCodeData_cleaned
 # Renders of a response and the reference images they are compared with.
 views:
-  - {azimuth: 45, reference: color_renders/Image_005.png}
-  - {azimuth: 135, reference: color_renders/Image_015.png}
-  - {azimuth: 225, reference: color_renders/Image_025.png}
-  - {azimuth: 315, reference: color_renders/Image_035.png}
+  - { azimuth: 45, reference: color_renders/Image_005.png }
+  - { azimuth: 135, reference: color_renders/Image_015.png }
+  - { azimuth: 225, reference: color_renders/Image_025.png }
+  - { azimuth: 315, reference: color_renders/Image_035.png }
 # Target features; missing files are computed at service start.
-features_dir: data/3DCodeDataFactory_features
+features_dir: data/3DCodeData_features
 glb_timeout: 60
 work_dir: temp/reward
 # Each request keeps its code, mesh, renders, Blender log, and result.json in
 # runs_dir/<run_id>/<time>_<object_id>_<random>/.
 runs_dir: outputs/reward_runs
-blender:  ./metric_models/blender-5.1.2-linux-x64/blender
+blender: /home/ubuntu/.local/bin/blender
 blender_threads: 4
-max_parallel: 6
+max_parallel: 16
 script_timeout: 60
 render_timeout: 120
 render:
