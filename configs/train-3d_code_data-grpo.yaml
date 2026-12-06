@@ -13,12 +13,12 @@ algorithm:
   use_kl_in_reward: false
   norm_adv_by_std_in_grpo: true
 data:
-  train_files: data/3DCodeData_train.parquet
-  val_files: data/3DCodeData_val.parquet
+  train_files: data/3DCodeData_train_2000.parquet
+  val_files: data/3DCodeData_val_2000.parquet
   train_batch_size: 4
   max_prompt_length: 5120
   # Also written into the prompts by rl/dataset.py.
-  max_response_length: 163840
+  max_response_length: 16384
   truncation: error
   filter_overlong_prompts: false
   image_key: images
@@ -47,6 +47,7 @@ actor_rollout_ref:
     kl_loss_type: low_var_kl
     entropy_coeff: 0
     # Compute entropy over the 248k-vocab logits in chunks instead of one full fp32 copy per micro-batch.
+    calculate_entropy: false
     entropy_from_logits_with_chunking: true
     optim:
       lr: 1.0e-6
@@ -80,8 +81,8 @@ actor_rollout_ref:
     gpu_memory_utilization: 0.4
     log_prob_micro_batch_size_per_gpu: 1
     # max_prompt_length + max_response_length.
-    max_model_len: 204800
-    max_num_batched_tokens: 204800
+    max_model_len: 163840
+    max_num_batched_tokens: 163840
     multi_turn:
       enable: false
     agent:
@@ -122,7 +123,7 @@ trainer:
   logger: [console, wandb]
   nnodes: 1
   n_gpus_per_node: 4
-  total_epochs: 20
+  total_epochs: 2
   save_freq: 80
   test_freq: 40
   max_actor_ckpt_to_keep: 5
