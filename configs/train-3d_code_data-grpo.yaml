@@ -18,7 +18,7 @@ data:
   train_batch_size: 4
   max_prompt_length: 5120
   # Also written into the prompts by rl/dataset.py.
-  max_response_length: 16384
+  max_response_length: 32768
   truncation: error
   filter_overlong_prompts: false
   image_key: images
@@ -32,6 +32,7 @@ data:
 actor_rollout_ref:
   model:
     path: /home/ubuntu/models/Qwen3.8-27B
+    use_fused_kernels: false
     use_remove_padding: false
     enable_gradient_checkpointing: true
     # flash-attn has no prebuilt wheel for torch 2.13 + CUDA 13; use PyTorch SDPA.
@@ -81,8 +82,8 @@ actor_rollout_ref:
     gpu_memory_utilization: 0.4
     log_prob_micro_batch_size_per_gpu: 1
     # max_prompt_length + max_response_length.
-    max_model_len: 163840
-    max_num_batched_tokens: 163840
+    max_model_len: 38000
+    max_num_batched_tokens: 38000
     multi_turn:
       enable: false
     agent:
@@ -128,7 +129,7 @@ trainer:
   test_freq: 40
   max_actor_ckpt_to_keep: 5
   # Validate the initial model once before the first training step.
-  val_before_train: true
+  val_before_train: false
   resume_mode: auto
   default_local_dir: outputs/3d_code_data_grpo_27b
 ray_kwargs:
