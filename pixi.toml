@@ -41,6 +41,9 @@ open-clip-torch = ">=4.2.2, <5"
 fastapi = ">=0.136.3, <0.137"
 uvicorn = ">=0.54.0, <0.55"
 httpx = ">=0.28.1, <0.29"
+flash-linear-attention = "==0.6.1"
+# Community prebuilt wheel: the official releases have none for torch 2.13 + CUDA 13.
+flash-attn = { url = "https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.9.47/flash_attn-2.8.3%2Bcu130torch2.13-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl" }
 
 [activation.env]
 PYTHONNOUSERSITE = "1"

@@ -141,6 +141,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/noarch/python_abi-3.12-9_cp312.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - pypi: ./
+      - pypi: direct+https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.9.47/flash_attn-2.8.3%2Bcu130torch2.13-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
       - pypi: git+https://github.com/verl-project/verl.git?rev=63913d1d5fef4d028658c330f397c0bd2a909213#63913d1d5fef4d028658c330f397c0bd2a909213
       - pypi: https://files.pythonhosted.org/packages/00/7d/16237087a2af99086ef4ae9808dff9b24f0a4db4cfd673233836821a32e0/flashinfer_python-0.7.0.post1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/00/8d/74a8649d2787dae0a661855cdf09a8e2238fa741689bb368ca1b4f6d5b6f/grpcio-1.85.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
@@ -283,6 +284,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/8a/4c/34f0450479d01195027260da68d8a3880683f1640c3ca5adf64acb3185f1/accelerate-1.15.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8a/cf/e3ad894ed5909a7c44b0707e89bc25d19a3d78b3a7aec846119443b6ae56/watchfiles-1.3.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/8a/da/ed144ab553eb2bc7b5febbfb37858f28b33ec332c37f0fdf260012ae3fe2/anthropic-2.7.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/8b/51/a928d9cbe678ef38f9979b1e2490fa999f3a15ada0afc39b661a61769c23/flash_linear_attention-0.6.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/8c/41/22f74631763c50a6ec76fec1e6a9557ffba181fe5048135520284a5746f3/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/91/23/e0c6e3cd09a0ac809953fea698c816b9f03bf0b35b6820c9553e4f5d85a8/pydantic_core-2.50.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl
@@ -400,6 +402,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/fa/e8/0485850748dfdba9443f4151c7b2442cfa4987ba6cd871038eb5d6b8eca9/wcwidth-0.9.4-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/fa/ee/52232e48413d136c229e5a1be94839724e011a00ba287c5c133e1962c6da/cbor2-6.2.1-cp312-cp312-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/fb/76/641ae371508676492379f16e2fa48f4e2c11741bd63c48be4b12a6b09cba/aiosignal-1.4.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/fb/7a/895d31c3ae543ddd517ec44c09c15740ada20e589156778096a8650214a0/fla_core-0.6.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/fc/16/963096d224b80909432dc16561a615fd33d2d13beef3ce4c63fa25e40867/huggingface_hub-1.33.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/fe/45/de8fbd25a1ca0a46f9641604a7cb991123daa7f292c27625223d685d9bac/openai-3.49.0-py3-none-any.whl
 packages:
@@ -2524,6 +2527,13 @@ packages:
 - pypi: ./
   name: 3dcodeperception
   requires_python: '>=3.12'
+- pypi: direct+https://github.com/mjun0812/flash-attention-prebuild-wheels/releases/download/v0.9.47/flash_attn-2.8.3%2Bcu130torch2.13-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
+  name: flash-attn
+  version: 2.8.3+cu130torch2.13
+  requires_dist:
+  - torch
+  - einops
+  requires_python: '>=3.9'
 - pypi: git+https://github.com/verl-project/verl.git?rev=63913d1d5fef4d028658c330f397c0bd2a909213#63913d1d5fef4d028658c330f397c0bd2a909213
   name: verl
   version: 0.10.0.dev0
@@ -4984,6 +4994,26 @@ packages:
   - google-auth[requests]>=2,<3 ; extra == 'vertex'
   - standardwebhooks>=1.0.1,<2 ; extra == 'webhooks'
   requires_python: '>=3.10'
+- pypi: https://files.pythonhosted.org/packages/8b/51/a928d9cbe678ef38f9979b1e2490fa999f3a15ada0afc39b661a61769c23/flash_linear_attention-0.6.1-py3-none-any.whl
+  name: flash-linear-attention
+  version: 0.6.1
+  sha256: 9857672d954e3ac6e496b23c310a23bb9485eafecdcd66300962085a2dcc6633
+  requires_dist:
+  - fla-core==0.6.1
+  - transformers>=5.6.2,<6
+  - fla-core[cuda]==0.6.1 ; extra == 'cuda'
+  - fla-core[rocm]==0.6.1 ; extra == 'rocm'
+  - fla-core[xpu]==0.6.1 ; extra == 'xpu'
+  - fla-core[npu]==0.6.1 ; extra == 'npu'
+  - fla-core[cpu]==0.6.1 ; extra == 'cpu'
+  - fla-core[tilelang]==0.6.1 ; extra == 'tilelang'
+  - fla-core[conv1d]==0.6.1 ; extra == 'conv1d'
+  - matplotlib ; extra == 'benchmark'
+  - pandas ; extra == 'benchmark'
+  - datasets>=3.3.0 ; extra == 'benchmark'
+  - pytest ; extra == 'test'
+  - pytest-xdist ; extra == 'test'
+  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/8c/41/22f74631763c50a6ec76fec1e6a9557ffba181fe5048135520284a5746f3/jiter-0.19.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
   name: jiter
   version: 0.19.0
@@ -6574,6 +6604,26 @@ packages:
   - frozenlist>=1.1.0
   - typing-extensions>=4.2 ; python_full_version < '3.13'
   requires_python: '>=3.9'
+- pypi: https://files.pythonhosted.org/packages/fb/7a/895d31c3ae543ddd517ec44c09c15740ada20e589156778096a8650214a0/fla_core-0.6.1-py3-none-any.whl
+  name: fla-core
+  version: 0.6.1
+  sha256: e8834fdee5f7886e9bc71923916d0e6c3bb2a3ff8ce4538dcc16d1f4190f2dd7
+  requires_dist:
+  - einops
+  - packaging
+  - torch>=2.7.0 ; extra == 'cuda'
+  - triton>=3.3 ; extra == 'cuda'
+  - torch>=2.7.0 ; extra == 'rocm'
+  - torch>=2.7.0 ; extra == 'xpu'
+  - torch==2.10.0 ; extra == 'npu'
+  - torch-npu==2.10.0.post7 ; extra == 'npu'
+  - torchvision==0.25.0 ; extra == 'npu'
+  - triton-ascend==3.6.0 ; extra == 'npu'
+  - torch>=2.7.0 ; extra == 'cpu'
+  - triton>=3.3 ; extra == 'cpu'
+  - tilelang>=0.1.9 ; extra == 'tilelang'
+  - causal-conv1d>=1.7.0 ; extra == 'conv1d'
+  requires_python: '>=3.10'
 - pypi: https://files.pythonhosted.org/packages/fc/16/963096d224b80909432dc16561a615fd33d2d13beef3ce4c63fa25e40867/huggingface_hub-1.33.0-py3-none-any.whl
   name: huggingface-hub
   version: 1.33.0

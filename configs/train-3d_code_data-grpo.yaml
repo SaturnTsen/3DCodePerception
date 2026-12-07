@@ -35,9 +35,9 @@ actor_rollout_ref:
     use_fused_kernels: false
     use_remove_padding: false
     enable_gradient_checkpointing: true
-    # flash-attn has no prebuilt wheel for torch 2.13 + CUDA 13; use PyTorch SDPA.
+    # flash-attn comes from a community prebuilt wheel for torch 2.13 + CUDA 13 (pixi.toml).
     override_config:
-      attn_implementation: sdpa
+      attn_implementation: flash_attention_2
   actor:
     strategy: fsdp2
     ppo_mini_batch_size: 4
