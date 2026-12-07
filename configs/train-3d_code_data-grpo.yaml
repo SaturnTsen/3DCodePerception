@@ -25,7 +25,7 @@ data:
   return_raw_chat: true
   apply_chat_template_kwargs:
     enable_thinking: true
-    reasoning_effort: xhigh
+    reasoning_effort: medium
   custom_cls:
     path: pkg://rl.dataset
     name: ResponseLimitDataset
